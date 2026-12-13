@@ -31,15 +31,30 @@ func update_player(delta: float) -> void:
 		dash_time = 0.0
 
 func update_enemies(delta: float) -> void:
+	# A status-effect kill can remove an enemy in super.update_enemies().
+	# Match the same dictionary instance, not its potentially shifted index.
+	var previous_enemies: Array[Dictionary] = []
 	var previous_positions: Array[Vector2] = []
 	for enemy_variant in enemies:
 		var enemy_before: Dictionary = enemy_variant
+		previous_enemies.append(enemy_before)
 		previous_positions.append(Vector2(enemy_before["pos"]))
 	super.update_enemies(delta)
-	for index in range(mini(enemies.size(), previous_positions.size())):
+	for index in range(enemies.size()):
 		var enemy: Dictionary = enemies[index]
+		var previous_index: int = -1
+		if index < previous_enemies.size() and is_same(enemy, previous_enemies[index]):
+			previous_index = index
+		else:
+			for old_index in range(previous_enemies.size()):
+				if is_same(enemy, previous_enemies[old_index]):
+					previous_index = old_index
+					break
+		# Newly spawned enemies have no previous-frame travel to sweep.
+		if previous_index < 0:
+			continue
 		var velocity := Vector2(enemy.get("velocity", Vector2.ZERO))
-		var previous := previous_positions[index]
+		var previous := previous_positions[previous_index]
 		var radius := float(enemy["radius"])
 		var swept := _sweep_actor(previous, Vector2(enemy["pos"]), radius)
 		enemy["pos"] = swept
