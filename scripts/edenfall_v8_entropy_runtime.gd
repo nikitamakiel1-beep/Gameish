@@ -190,7 +190,12 @@ func spawn_enemy(id: String, position: Vector2, variant: int = 0) -> void:
 	else:
 		enemy["hp"] = float(enemy.get("hp",1.0))*hp_mult
 		enemy["max_hp"] = float(enemy["hp"])
-	if enemy.has("speed"): enemy["speed"] = float(enemy["speed"])*speed_mult
+	# The V4 status-effect loop reconstructs speed from base_speed each frame.
+	# Store the generated mobility in that persistent baseline, not just speed.
+	if enemy.has("speed"):
+		var generated_speed: float = float(enemy.get("base_speed", enemy["speed"])) * speed_mult
+		enemy["base_speed"] = generated_speed
+		enemy["speed"] = generated_speed
 	if enemy.has("damage"): enemy["damage"] = float(enemy["damage"])*damage_mult
 	if enemy.has("cooldown"): enemy["cooldown"] = float(enemy["cooldown"])*cooldown_mult
 	if enemy.has("radius"): enemy["radius"] = float(enemy["radius"])*float(genome.get("visual_scale",1.0))
