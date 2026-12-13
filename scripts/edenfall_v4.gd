@@ -352,7 +352,8 @@ func update_enemies(delta: float) -> void:
 			enemies[i] = enemy
 			super.damage_enemy(i, 4.0 + float(player.get("ability", 0.0)) * 0.3)
 			continue
-		if bool(enemy.get("elite", false)):
+		# Elite abilities must also respect the materialization gate.
+		if bool(enemy.get("elite", false)) and not bool(enemy.get("visual_pending", false)) and float(enemy.get("activation_delay", 0.0)) <= 0.0:
 			enemy["elite_timer"] = float(enemy.get("elite_timer", 1.0)) - delta
 			if String(enemy.get("affix", "")) == "regenerative" or current_modifier == "regenerative":
 				enemy["hp"] = minf(float(enemy["max_hp"]), float(enemy["hp"]) + float(enemy["max_hp"]) * 0.006 * delta)
