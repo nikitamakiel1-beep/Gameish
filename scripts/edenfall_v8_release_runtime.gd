@@ -58,14 +58,20 @@ func update_enemies(delta: float) -> void:
 	_update_entropy_trait_actions(delta)
 
 func update_enemy_style(enemy: Dictionary, direction: Vector2, distance: float, delta: float) -> Vector2:
-	var movement: Vector2 = super.update_enemy_style(enemy, direction, distance, delta)
+	# Let the inherited materialization layer finish its countdown first.
+	if bool(enemy.get("visual_pending", false)) or float(enemy.get("activation_delay", 0.0)) > 0.0:
+		return super.update_enemy_style(enemy, direction, distance, delta)
+	# A single actor cannot charge up a legacy shot while committing to a
+	# generated attack or authored special. The warning is a real commitment.
+	if float(enemy.get("v8_trait_windup", 0.0)) > 0.0 or float(enemy.get("special_windup", 0.0)) > 0.0:
+		return Vector2.ZERO
 	var burst: float = maxf(0.0, float(enemy.get("v8_burst_time", 0.0)) - delta)
 	if float(enemy.get("v8_burst_time", 0.0)) > 0.0:
 		enemy["v8_burst_time"] = burst
 		var burst_dir: Vector2 = Vector2(enemy.get("v8_burst_dir", direction)).normalized()
 		if burst_dir.length_squared() > 0.01:
 			return burst_dir * float(enemy.get("speed", 80.0)) * 2.35
-	return movement
+	return super.update_enemy_style(enemy, direction, distance, delta)
 
 func update_boss(enemy: Dictionary, direction: Vector2, distance: float, delta: float) -> Vector2:
 	if not bool(enemy.get("visual_pending", false)) and float(enemy.get("boss_windup", 0.0)) <= 0.0 and float(enemy.get("cooldown", 0.0)) <= 0.0:
@@ -79,6 +85,8 @@ func update_boss(enemy: Dictionary, direction: Vector2, distance: float, delta: 
 	return super.update_boss(enemy, direction, distance, delta)
 
 func _update_entropy_trait_actions(delta: float) -> void:
+	if player.is_empty() or room_grace > 0.0:
+		return
 	for index: int in range(enemies.size()):
 		if index >= enemies.size():
 			break
@@ -99,14 +107,26 @@ func _update_entropy_trait_actions(delta: float) -> void:
 			continue
 		var timer: float = float(enemy.get("v8_trait_timer", 3.6)) - delta
 		enemy["v8_trait_timer"] = timer
-		if timer <= 0.0:
+		if timer <= 0.0 and not _trait_attack_busy(enemy):
 			var role: String = String(genome.get("role", enemy.get("style", "melee")))
 			var windup_duration: float = _trait_windup_for_role(role)
 			enemy["v8_trait_windup"] = windup_duration
 			enemy["v8_trait_windup_max"] = windup_duration
+			var aim: Vector2 = (Vector2(player["pos"]) - Vector2(enemy["pos"])).normalized()
+			enemy["v8_trait_aim"] = aim if aim.length_squared() > 0.001 else Vector2.DOWN
 			enemy["attack"] = windup_duration
 			_play_trait_warning(role)
 		enemies[index] = enemy
+
+func _trait_attack_busy(enemy: Dictionary) -> bool:
+	return float(enemy.get("windup", 0.0)) > 0.0 or float(enemy.get("charge_time", 0.0)) > 0.0 or float(enemy.get("special_windup", 0.0)) > 0.0 or float(enemy.get("v8_burst_time", 0.0)) > 0.0
+
+func _trait_locked_direction(enemy: Dictionary, fallback: Vector2) -> Vector2:
+	var direction: Vector2 = Vector2(enemy.get("v8_trait_aim", fallback)).normalized()
+	return direction if direction.length_squared() > 0.001 else Vector2.DOWN
+
+func _trait_has_directional_warning(trait: String) -> bool:
+	return trait in ["burst", "marksman", "suppression", "scatter", "seeker", "dashshot", "ram", "juggernaut", "shockwave", "breach", "ripper", "stalker", "leaper", "bloodrush"]
 
 func _trait_windup_for_role(role: String) -> float:
 	match role:
@@ -132,9 +152,7 @@ func _release_entropy_trait_action(index: int) -> void:
 	var behavior_trait: String = String(genome.get("trait", ""))
 	var role: String = String(genome.get("role", enemy.get("style", "melee")))
 	var origin: Vector2 = Vector2(enemy["pos"])
-	var target: Vector2 = (Vector2(player["pos"]) - origin).normalized()
-	if target.length_squared() < 0.001:
-		target = Vector2.DOWN
+	var target: Vector2 = _trait_locked_direction(enemy, Vector2(player["pos"]) - origin)
 	match behavior_trait:
 		"burst":
 			for angle_variant: float in [-0.12, 0.0, 0.12]:
@@ -190,6 +208,8 @@ func _release_entropy_trait_action(index: int) -> void:
 	var reset_rng: RandomNumberGenerator = entropy.call("fork", "trait_reset:" + String(enemy.get("visual_key", enemy.get("id", "enemy"))))
 	enemy["v8_trait_timer"] = reset_rng.randf_range(3.0, 6.2)
 	enemy["v8_trait_windup"] = 0.0
+	enemy.erase("v8_trait_aim")
+	enemy["cooldown"] = maxf(0.25, float(enemy.get("cooldown", 0.0)))
 	enemy["attack"] = 0.22
 	if index < enemies.size():
 		enemies[index] = enemy
@@ -210,6 +230,16 @@ func draw_enemies() -> void:
 		var radius: float = float(enemy.get("radius", 18.0)) + 20.0
 		var color: Color = Color(1.0, 0.49, 0.22, 0.90 if strong else 0.58)
 		draw_arc(pos, radius, -PI * 0.5, -PI * 0.5 + TAU * progress, 28, color, 4.0 if strong else 2.0)
+		var genome: Dictionary = enemy.get("v8_visual_genome", {})
+		var trait: String = String(genome.get("trait", ""))
+		if _trait_has_directional_warning(trait):
+			var aim: Vector2 = _trait_locked_direction(enemy, Vector2.DOWN)
+			var start: Vector2 = pos + aim * radius
+			var finish: Vector2 = pos + aim * (radius + 86.0)
+			var warning: Color = Color(color, (0.50 + progress * 0.40) if strong else 0.38)
+			draw_line(start, finish, warning, 3.0 if strong else 2.0)
+			draw_line(finish, finish - aim.rotated(0.45) * 11.0, warning, 2.0)
+			draw_line(finish, finish - aim.rotated(-0.45) * 11.0, warning, 2.0)
 
 func get_v6_diagnostics() -> Dictionary:
 	var report: Dictionary = super.get_v6_diagnostics()
