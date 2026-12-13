@@ -170,6 +170,25 @@ func _test_combat_commitment(instance: Node, errors: Array[String]) -> Dictionar
 	var recovery: bool = float(enemy.get("cooldown", 0.0)) >= 0.25 and not enemy.has("v8_trait_aim")
 	if not recovery:
 		errors.append("Generated trait did not clear its commitment and enforce recovery")
+	# Force a non-unit procedural mobility multiplier through the actual spawn
+	# chain. The generated speed must survive the older status-effect baseline.
+	var old_genome: Dictionary = instance.get("_next_enemy_genome")
+	var director: RefCounted = instance.get("genome_director")
+	var local_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	local_rng.seed = 19037
+	var genome: Dictionary = director.call("generate", local_rng, "outlaw_gunner", "preadamic", "ranged", 0, 1.0, false, false)
+	genome["speed_mult"] = 1.17
+	instance.set("_next_enemy_genome", genome)
+	instance.set("enemies", [])
+	instance.call("spawn_enemy", "outlaw_gunner", Vector2(400, 300), 0)
+	var spawned: Array = instance.get("enemies")
+	var mobility_persisted: bool = false
+	if spawned.size() == 1:
+		var actor: Dictionary = spawned[0]
+		mobility_persisted = is_equal_approx(float(actor.get("base_speed", -1.0)), float(actor.get("speed", -2.0))) and float(actor.get("speed", 0.0)) > 0.0
+	if not mobility_persisted:
+		errors.append("Generated mobility was not stored in the persistent speed baseline")
+	instance.set("_next_enemy_genome", old_genome)
 	instance.set("player", old_player)
 	instance.set("enemies", old_enemies)
 	instance.set("bullets", old_bullets)
@@ -181,6 +200,7 @@ func _test_combat_commitment(instance: Node, errors: Array[String]) -> Dictionar
 		"aim_locked": aim_locked,
 		"actual_projectile_direction": aimed_shot,
 		"recovery": recovery,
+		"procedural_mobility_persisted": mobility_persisted,
 	}
 
 func _finish(errors: Array[String], report: Dictionary) -> void:
