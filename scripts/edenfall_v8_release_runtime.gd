@@ -313,3 +313,136 @@ func audit_masterpiece_contract() -> Dictionary:
 	report["generated_trait_combat_actions"] = true
 	report["release_art4_binding"] = true
 	return report
+
+
+# V9 experimental foundation: additive to the Art4 release root.
+const V9_GEOMETRY_SCRIPT: Script = preload("res://scripts/v9/orthogonal_room_director.gd")
+const V9_CHASSIS_SCRIPT: Script = preload("res://scripts/v9/weapon_chassis_director.gd")
+var _v9_geometry: RefCounted = V9_GEOMETRY_SCRIPT.new()
+var _v9_chassis: RefCounted = V9_CHASSIS_SCRIPT.new()
+var _v9_cuts: Array[Rect2] = []
+var _v9_transition_lock: float = 0.0
+
+func _ensure_world_recipe(room: Dictionary) -> Dictionary:
+	var recipe: Dictionary = super._ensure_world_recipe(room)
+	if not recipe.has("v9_geometry"):
+		var local_rng: RandomNumberGenerator = entropy.call("fork", "v9_geometry:" + _coord_key(current_room))
+		recipe["v9_geometry"] = _v9_geometry.call("make_recipe", local_rng, Array(room.get("neighbors", [])), String(room.get("kind", "combat")))
+		room["v8_world_recipe"] = recipe
+		room_graph[current_room] = room
+	return recipe
+
+func _rebuild_room_obstacles() -> void:
+	_v9_cuts.clear()
+	super._rebuild_room_obstacles()
+	if not room_graph.has(current_room):
+		return
+	var room: Dictionary = room_graph[current_room]
+	var recipe: Dictionary = _ensure_world_recipe(room)
+	var arena: Rect2 = arena_rect()
+	_v9_cuts.assign(_v9_geometry.call("cut_rects", Dictionary(recipe.get("v9_geometry", {})), arena))
+	# Keep cover out of the solid silhouette and away from its walkable edge.
+	for index in range(room_obstacles.size() - 1, -1, -1):
+		var cover: Rect2 = Rect2(room_obstacles[index]["rect"])
+		for cut in _v9_cuts:
+			if cut.grow(PLAYER_RADIUS * 2.0 + 8.0).intersects(cover):
+				room_obstacles.remove_at(index)
+				break
+	# These exact rectangles participate in existing actor sweep, dash and projectile collision.
+	for cut in _v9_cuts:
+		room_obstacles.append({"rect":cut, "kind":"v9_wall", "variant":0})
+
+func _resolve_position_against_obstacles(position: Vector2, radius: float) -> Vector2:
+	if _v9_cuts.is_empty():
+		return super._resolve_position_against_obstacles(position, radius)
+	var arena: Rect2 = arena_rect()
+	var candidate: Vector2 = _v9_geometry.call("nearest_clear", position, radius, arena, _v9_cuts)
+	var resolved: Vector2 = super._resolve_position_against_obstacles(candidate, radius)
+	if not bool(_v9_geometry.call("point_clear", resolved, radius, arena, _v9_cuts)):
+		resolved = _v9_geometry.call("nearest_clear", resolved, radius, arena, _v9_cuts)
+	return resolved
+
+func random_arena_position(margin: float) -> Vector2:
+	var candidate: Vector2 = super.random_arena_position(margin)
+	if _v9_cuts.is_empty():
+		return candidate
+	return _v9_geometry.call("nearest_clear", candidate, margin, arena_rect(), _v9_cuts)
+
+func enter_room(coord: Vector2i, movement_direction: Vector2i) -> void:
+	var offset: float = 0.0
+	if movement_direction != Vector2i.ZERO and not player.is_empty():
+		offset = float(_v9_geometry.call("doorway_offset", Vector2(player["pos"]), arena_rect(), movement_direction))
+	_v9_cuts.clear()
+	super.enter_room(coord, movement_direction)
+	if player.is_empty() or not room_graph.has(current_room):
+		return
+	# Incoming and outgoing tangents use the same travel direction: no mirrored arrival.
+	if movement_direction != Vector2i.ZERO:
+		var tangent: Vector2 = Vector2(movement_direction).orthogonal()
+		var spawn: Vector2 = Vector2(player["pos"]) + tangent * clampf(offset, -18.0, 18.0)
+		player["pos"] = _resolve_position_against_obstacles(spawn, PLAYER_RADIUS)
+		_v9_transition_lock = 0.18
+	for index in range(pickups.size()):
+		var pickup: Dictionary = pickups[index]
+		if pickup.has("pos"):
+			pickup["pos"] = _resolve_position_against_obstacles(Vector2(pickup["pos"]), 10.0)
+			pickups[index] = pickup
+	save_suspended_run()
+
+func check_room_transition() -> void:
+	if _v9_transition_lock > 0.0 or state != "run" or choice_open or player.is_empty() or not room_graph.has(current_room):
+		return
+	var room: Dictionary = room_graph[current_room]
+	if not bool(room.get("cleared", false)):
+		return
+	var arena: Rect2 = arena_rect()
+	var point: Vector2 = Vector2(player["pos"])
+	for direction_variant in Array(room.get("neighbors", [])):
+		var direction: Vector2i = Vector2i(direction_variant)
+		if not room_graph.has(current_room + direction):
+			continue
+		if bool(_v9_geometry.call("at_door", point, PLAYER_RADIUS, arena, direction)):
+			super.check_room_transition()
+			return
+
+func _process(delta: float) -> void:
+	_v9_transition_lock = maxf(0.0, _v9_transition_lock - delta)
+	super._process(delta)
+
+func draw_arena() -> void:
+	super.draw_arena()
+	# Paint inaccessible void AFTER every inherited floor, decoration and cover pass.
+	# Doors, actors and effects are still drawn by the existing draw_run pipeline.
+	for cut in _v9_cuts:
+		draw_rect(cut, Color8(8, 13, 16))
+		draw_rect(cut, Color8(34, 50, 54), false, 3.0)
+		if cut.size.x > 20.0 and cut.size.y > 20.0:
+			draw_rect(cut.grow(-5.0), Color8(15, 23, 27), false, 1.0)
+
+func start_new_run(lineage_index: int, seed_override: int = 0) -> void:
+	_v9_cuts.clear()
+	_v9_transition_lock = 0.0
+	super.start_new_run(lineage_index, seed_override)
+	if _restoring_entropy or player.is_empty():
+		return
+	var base: Dictionary = player.get("weapon", director.weapon_for(String(player["id"])))
+	if not base.has("chassis_id"):
+		var local_rng: RandomNumberGenerator = entropy.call("fork", "v9_weapon_chassis")
+		player["weapon"] = _v9_chassis.call("roll", local_rng, String(player["id"]), base)
+		save_suspended_run()
+
+func fire_player_weapon() -> void:
+	super.fire_player_weapon()
+	if player.is_empty():
+		return
+	var weapon: Dictionary = player.get("weapon", {})
+	fire_timer *= clampf(float(weapon.get("chassis_delay", 1.0)), 0.70, 1.40)
+
+func _spawn_rc6_projectile(direction: Vector2, damage: float, weapon: Dictionary, critical: bool, rank: int, refracted: bool) -> void:
+	var before: int = bullets.size()
+	super._spawn_rc6_projectile(direction, damage, weapon, critical, rank, refracted)
+	if bullets.size() <= before:
+		return
+	var bullet: Dictionary = bullets[bullets.size() - 1]
+	bullet["bounces"] = mini(4, int(bullet.get("bounces", 0)) + int(weapon.get("chassis_bounces", 0)))
+	bullets[bullets.size() - 1] = bullet
