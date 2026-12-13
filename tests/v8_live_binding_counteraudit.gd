@@ -98,6 +98,8 @@ func _run() -> void:
 	else:
 		errors.append("Live Art4 components cannot generate a player sheet")
 
+	var combat_report: Dictionary = _test_combat_commitment(instance, errors)
+
 	var report: Dictionary = {
 		"revision": EXPECTED_REVISION,
 		"inside_tree": instance.is_inside_tree(),
@@ -109,11 +111,77 @@ func _run() -> void:
 		"genome_contract": genome_contract,
 		"world_contract": world_contract,
 		"release_binding": runtime_contract,
+		"combat_commitment": combat_report,
 		"errors": errors,
 		"passed": errors.is_empty(),
 	}
 	instance.queue_free()
 	_finish(errors, report)
+
+# Drive the actual release root without advancing the main loop or writing saves.
+func _test_combat_commitment(instance: Node, errors: Array[String]) -> Dictionary:
+	instance.set_process(false)
+	var old_player: Dictionary = instance.get("player")
+	var old_enemies: Array = instance.get("enemies")
+	var old_bullets: Array = instance.get("bullets")
+	var old_grace: float = float(instance.get("room_grace"))
+	var enemy: Dictionary = {
+		"id": "outlaw_gunner",
+		"pos": Vector2(100, 100),
+		"v8_visual_genome": {"role": "ranged", "trait": "marksman"},
+		"v8_trait_timer": 0.0,
+		"windup": 0.4,
+	}
+	instance.set("player", {"pos": Vector2(200, 100)})
+	instance.set("enemies", [enemy])
+	instance.set("bullets", [])
+	instance.set("room_grace", 0.0)
+	instance.call("_update_entropy_trait_actions", 0.1)
+	var no_overlap: bool = float(enemy.get("v8_trait_windup", 0.0)) == 0.0
+	if not no_overlap:
+		errors.append("Generated trait began while a normal attack was winding up")
+	enemy["windup"] = 0.0
+	enemy["visual_pending"] = true
+	instance.call("_update_entropy_trait_actions", 0.1)
+	var materialization_safe: bool = float(enemy.get("v8_trait_windup", 0.0)) == 0.0
+	if not materialization_safe:
+		errors.append("Generated trait began before visual materialization")
+	enemy["visual_pending"] = false
+	instance.set("room_grace", 0.3)
+	instance.call("_update_entropy_trait_actions", 0.1)
+	var grace_safe: bool = float(enemy.get("v8_trait_windup", 0.0)) == 0.0
+	if not grace_safe:
+		errors.append("Generated trait began during entry grace")
+	instance.set("room_grace", 0.0)
+	instance.call("_update_entropy_trait_actions", 0.1)
+	var aim_locked: bool = float(enemy.get("v8_trait_windup", 0.0)) > 0.0 and Vector2(enemy.get("v8_trait_aim", Vector2.ZERO)).is_equal_approx(Vector2.RIGHT)
+	if not aim_locked:
+		errors.append("Generated trait did not lock aim at windup")
+	instance.set("player", {"pos": Vector2(100, 200)})
+	instance.call("_update_entropy_trait_actions", 0.6)
+	var shots: Array = instance.get("bullets")
+	var aimed_shot: bool = false
+	if shots.size() == 1:
+		var shot: Dictionary = shots[0]
+		var velocity: Vector2 = Vector2(shot.get("vel", Vector2.ZERO))
+		aimed_shot = velocity.x > 0.0 and absf(velocity.y) < 0.01 and String(shot.get("owner", "")) == "enemy"
+	if not aimed_shot:
+		errors.append("Marksman did not fire along its locked warning direction")
+	var recovery: bool = float(enemy.get("cooldown", 0.0)) >= 0.25 and not enemy.has("v8_trait_aim")
+	if not recovery:
+		errors.append("Generated trait did not clear its commitment and enforce recovery")
+	instance.set("player", old_player)
+	instance.set("enemies", old_enemies)
+	instance.set("bullets", old_bullets)
+	instance.set("room_grace", old_grace)
+	return {
+		"normal_attack_exclusion": no_overlap,
+		"materialization_safe": materialization_safe,
+		"entry_grace_safe": grace_safe,
+		"aim_locked": aim_locked,
+		"actual_projectile_direction": aimed_shot,
+		"recovery": recovery,
+	}
 
 func _finish(errors: Array[String], report: Dictionary) -> void:
 	if report.is_empty():
