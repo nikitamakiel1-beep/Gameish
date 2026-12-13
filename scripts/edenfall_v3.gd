@@ -593,6 +593,8 @@ func update_enemies(delta: float) -> void:
 		var distance := maxf(1.0, delta_to_player.length())
 		var direction := delta_to_player / distance
 		enemy["look"] = direction
+		# Materializing or not-yet-renderable actors cannot inflict contact damage.
+		var contact_active: bool = not bool(enemy.get("visual_pending", false)) and float(enemy.get("activation_delay", 0.0)) <= 0.0
 		var velocity := Vector2.ZERO
 		if bool(enemy["boss"]):
 			velocity = update_boss(enemy, direction, distance, delta)
@@ -600,7 +602,7 @@ func update_enemies(delta: float) -> void:
 			velocity = update_enemy_style(enemy, direction, distance, delta)
 		enemy["velocity"] = velocity
 		enemy["pos"] = clamp_to_arena(Vector2(enemy["pos"]) + velocity * delta, float(enemy["radius"]))
-		if Vector2(enemy["pos"]).distance_to(Vector2(player["pos"])) < float(enemy["radius"]) + PLAYER_RADIUS:
+		if contact_active and Vector2(enemy["pos"]).distance_to(Vector2(player["pos"])) < float(enemy["radius"]) + PLAYER_RADIUS:
 			damage_player(float(enemy["damage"]), direction)
 			player["pos"] = Vector2(player["pos"]) - direction * 26.0
 		enemies[i] = enemy
