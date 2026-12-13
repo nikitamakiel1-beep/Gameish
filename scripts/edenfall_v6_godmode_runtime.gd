@@ -418,7 +418,7 @@ func _update_enemy_specials(delta: float) -> void:
 		if index >= enemies.size():
 			break
 		var enemy: Dictionary = enemies[index]
-		if bool(enemy.get("boss", false)):
+		if bool(enemy.get("boss", false)) or bool(enemy.get("visual_pending", false)) or float(enemy.get("activation_delay", 0.0)) > 0.0:
 			continue
 		var interval := _enemy_special_interval(String(enemy.get("id", "")))
 		if interval <= 0.0:
@@ -432,12 +432,17 @@ func _update_enemy_specials(delta: float) -> void:
 			if windup <= 0.0:
 				_release_enemy_special(index)
 			continue
+		# Do not initiate authored specials on top of a normal or generated attack.
+		if float(enemy.get("windup", 0.0)) > 0.0 or float(enemy.get("charge_time", 0.0)) > 0.0 or float(enemy.get("v8_trait_windup", 0.0)) > 0.0 or float(enemy.get("v8_burst_time", 0.0)) > 0.0:
+			continue
 		var timer := float(enemy.get("special_timer", interval)) - delta
 		enemy["special_timer"] = timer
 		if timer <= 0.0:
 			var windup_duration := 0.54
 			enemy["special_windup"] = windup_duration
 			enemy["special_windup_max"] = windup_duration
+			var special_aim: Vector2 = (Vector2(player["pos"]) - Vector2(enemy["pos"])).normalized()
+			enemy["special_aim_dir"] = special_aim if special_aim.length_squared() > 0.001 else Vector2.DOWN
 			enemy["special_timer"] = interval
 			enemy["attack"] = windup_duration
 		enemies[index] = enemy
@@ -459,7 +464,9 @@ func _release_enemy_special(index: int) -> void:
 	var enemy: Dictionary = enemies[index]
 	var id := String(enemy.get("id", ""))
 	var origin := Vector2(enemy["pos"])
-	var direction := (Vector2(player["pos"]) - origin).normalized()
+	var direction := Vector2(enemy.get("special_aim_dir", Vector2(player["pos"]) - origin)).normalized()
+	if direction.length_squared() < 0.001:
+		direction = Vector2.DOWN
 	match id:
 		"cherub_drone":
 			for angle in [-0.18, 0.0, 0.18]:
@@ -492,6 +499,8 @@ func _release_enemy_special(index: int) -> void:
 			for shot in range(6):
 				enemy_shoot(origin, Vector2.RIGHT.rotated(TAU * float(shot) / 6.0 + visual_clock * 0.38), 345.0, 1.0)
 	enemy["special_windup"] = 0.0
+	enemy.erase("special_aim_dir")
+	enemy["cooldown"] = maxf(0.25, float(enemy.get("cooldown", 0.0)))
 	enemy["attack"] = 0.28
 	if index < enemies.size():
 		enemies[index] = enemy
