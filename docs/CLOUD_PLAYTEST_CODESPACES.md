@@ -24,8 +24,8 @@ The repository contains `.devcontainer/devcontainer.json`, so a Codespace create
 6. performs a bounded native game boot;
 7. exports the non-threaded, non-PWA Web build;
 8. verifies HTML/JS/WASM/PCK and build metadata;
-9. attempts an authenticated direct push of the verified static build to `gh-pages`;
-10. serves the same build on forwarded port `8000` as a private browser preview.
+9. requires independent toolchain provenance, the evidence counteraudit, mutation countercounteraudit and final-artifact verifier;
+10. serves the qualified build on forwarded port `8000` as a private browser preview.
 
 No custom workflow runner is involved.
 
@@ -52,7 +52,7 @@ The preview is served from the exact `build/web` directory that passed the expor
 
 ## GitHub Pages publication
 
-The setup attempts publication automatically after a successful build when the Codespace has GitHub CLI authentication.
+Setup and rebuild do not publish. Inspect the qualified port-8000 preview, exercise gameplay, and explicitly publish only after accepting the visual and gameplay result.
 
 Publication is direct static branch publishing:
 
@@ -60,7 +60,7 @@ Publication is direct static branch publishing:
 
 There is no intermediate `main` branch and no custom GitHub Actions job.
 
-If automatic publication is unavailable, use the browser terminal:
+After qualification and visual/gameplay acceptance, use the browser terminal:
 
 ```bash
 bash tools/codespaces_publish.sh --use-existing
@@ -76,7 +76,7 @@ From the browser terminal:
 bash tools/codespaces_preview.sh
 ```
 
-This reruns import, all audits, bounded boot, Web export and verification, then restarts the forwarded preview server.
+This reruns import, all 17 Godot audits, bounded boot, Web export, the independent evidence counteraudit, 15 qualification mutations and 13 final-artifact mutations, then strictly verifies and restarts the forwarded preview server. It never publishes automatically.
 
 To publish the newly verified build:
 
